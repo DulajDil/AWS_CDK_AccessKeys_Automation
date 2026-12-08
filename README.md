@@ -1,5 +1,7 @@
 # IAM Access Key Rotation
 
+[![CI](https://github.com/DulajDil/AWS_CDK_AccessKeys_Automation/actions/workflows/ci.yml/badge.svg)](https://github.com/DulajDil/AWS_CDK_AccessKeys_Automation/actions/workflows/ci.yml)
+
 Rotates IAM access keys in an AWS account automatically, and emails each user when something changes. Built with AWS CDK and TypeScript.
 
 Based on the idea in [aws-samples/aws-iam-access-key-auto-rotation](https://github.com/aws-samples/aws-iam-access-key-auto-rotation).
