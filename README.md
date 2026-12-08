@@ -1,270 +1,82 @@
 # IAM Access Key Rotation
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+Rotates IAM access keys in an AWS account automatically, and emails each user when something changes. Built with AWS CDK and TypeScript.
 
-This project idea originated from [aws-samples/aws-iam-access-key-auto-rotation](https://github.com/aws-samples/aws-iam-access-key-auto-rotation).
-
-Automated IAM access key rotation for a single AWS account, built with AWS CDK.
-
-Uses Lambda, EventBridge, Secrets Manager, and SES to handle the full key lifecycle: rotation, deactivation, deletion, and unused key cleanup.
-
-## Table of Contents
-
-- [How It Works](#how-it-works)
-- [Architecture](#architecture)
-- [Project Structure](#project-structure)
-- [Prerequisites](#prerequisites)
-- [Setup](#setup)
-- [Configuration](#configuration)
-- [Testing](#testing)
-- [Monitoring](#monitoring)
-- [Troubleshooting](#troubleshooting)
-- [Commands](#commands)
+Based on the idea in [aws-samples/aws-iam-access-key-auto-rotation](https://github.com/aws-samples/aws-iam-access-key-auto-rotation).
 
 ---
 
-## How It Works
+## How it works
 
-The Lambda runs on a schedule and checks every IAM user's access keys:
+A Lambda function runs every day at 10:00 UTC and checks every IAM user's keys:
 
-```
-Day 0    — Key created
-Day 90   — New key created, old key still works (user has 10 days to switch)
-Day 100  — Old key deactivated (forces the switch)
-Day 110  — Old key permanently deleted
-```
+| Key age | What happens |
+| - | - |
+| 90 days | A new key is created and saved in Secrets Manager. The user gets an email. The old key still works. |
+| 100 days | The old key is deactivated. The user gets a warning email. |
+| 110 days | The old key is deleted. |
+| 30 days, never used | The unused key is deleted and the admin is told. |
 
-Unused keys that have never been accessed after 30 days are deleted automatically and the admin is notified.
+![Architecture](architecture_diagram/AccessKeys_Automation.png)
 
-If a user already has 2 keys, rotation is skipped — it was already done in a previous run.
-
-| Key Age | Status | Action |
-|---|---|---|
-| < 90 days | Active | Nothing |
-| 90+ days | Active (1 key) | Create new key, store in Secrets Manager, email user |
-| 100+ days | Active | Deactivate old key, email warning |
-| 110+ days | Inactive | Delete old key, email confirmation |
-| 30+ days | Never used | Delete unused key, notify admin |
-
----
-## Architecture
-
-<img width="881" height="651" alt="AccessKeys_Automation" src="https://github.com/user-attachments/assets/80a7cd55-f0d9-4c6d-b293-769ca0821a82" />
+**Built with:** AWS CDK · Lambda (Node.js 20) · EventBridge · Secrets Manager · SES
 
 ---
 
-## Project Structure
+## Deploy
 
-```
-├── bin/                          # CDK app entry point
-├── lib/                          # CDK stack definition
-├── lambda/access_key_rotation/   # Lambda function code
-│   ├── index.ts                  # Main handler
-│   ├── services/
-│   │   ├── iamService.ts         # IAM operations
-│   │   ├── secretsService.ts     # Secrets Manager operations
-│   │   └── sesService.ts         # Email notifications (SES)
-│   ├── utils/
-│   │   ├── constants.ts          # Email subjects
-│   │   ├── dateUtils.ts          # Date calculations
-│   │   ├── emailTemplates.ts     # HTML email templates
-│   │   └── logger.ts             # Structured JSON logging
-│   └── types/
-│       └── interfaces.ts         # TypeScript interfaces
-└── test/
-    ├── lambda/                   # Handler and action logic tests
-    ├── stack/                    # CDK stack tests
-    └── utils/                    # Date utility tests
-```
----
-## Prerequisites
-
-- Node.js 20+
-- AWS CLI configured with a profile
-- CDK bootstrapped in the target account/region
-- A verified sender email in SES
-
----
-
-## Setup
-
-### 1. Install dependencies
+You need Node.js 20+, the AWS CLI with a profile, and an email address verified in SES.
 
 ```bash
+# 1. Install
 npm install
 cd lambda/access_key_rotation && npm install && cd ../..
-```
 
-### 2. Verify your SES email
+# 2. Set SENDER_EMAIL in lib/iam-access-key-rotation-stack.ts
+#    (tip: set DRY_RUN to 'true' for your first deploy)
 
-Go to AWS Console > SES > Identities and verify the email address you want to use as `SENDER_EMAIL`.
-
-If SES is in sandbox mode, you also need to verify each recipient email address.
-
-### 3. Bootstrap CDK
-
-If this is the first CDK deployment in this account/region:
-
-```bash
-npx cdk bootstrap --profile your-profile
-```
-
-### 4. Configure environment variables
-
-Edit `lib/iam-access-key-rotation-stack.ts`:
-
-```typescript
-environment: {
-  ROTATION_DAYS: "90",
-  DEACTIVATE_DAYS: "100",
-  DELETION_DAYS: "110",
-  UNUSED_KEY_THRESHOLD_DAYS: "30",
-  SENDER_EMAIL: "your-verified-email@example.com",
-  DRY_RUN: "true",  // start with dry run
-}
-```
-
-### 5. Deploy with dry run first
-
-```bash
-npm run build
+# 3. Deploy
+npx cdk bootstrap --profile your-profile   # first time only
 npx cdk deploy --profile your-profile
 ```
 
-Trigger the Lambda manually from the AWS Console (Lambda > Test tab, empty `{}` event) and check CloudWatch Logs to see what it would do.
+With `DRY_RUN` set to `'true'`, the function only logs what it *would* do. Check the CloudWatch logs, then set it to `'false'` and deploy again.
 
-### 6. Go live
-
-Once you're happy with the logs, set `DRY_RUN: "false"` and redeploy.
-
-### 7. Add email tags to IAM users
-
-The Lambda looks for an `Email` tag on each IAM user to know where to send notifications. If no tag exists, it falls back to `SENDER_EMAIL`.
+To email each user directly, tag them with their address. Users without a tag fall back to `SENDER_EMAIL`.
 
 ```bash
-aws iam tag-user \
-  --user-name john.doe \
-  --tags Key=Email,Value=john.doe@example.com \
-  --profile your-profile
+aws iam tag-user --user-name jane --tags Key=Email,Value=jane@example.com
 ```
 
 ---
 
 ## Configuration
 
-Environment variables are defined in `lib/iam-access-key-rotation-stack.ts`:
+Set in `lib/iam-access-key-rotation-stack.ts`:
 
-| Variable | Default | Description |
-|---|---|---|
-| `ROTATION_DAYS` | 90 | Days before creating a new key |
-| `DEACTIVATION_DAYS` | 100 | Days before deactivating the old key |
-| `DELETION_DAYS` | 110 | Days before permanently deleting the old key |
-| `UNUSED_KEY_THRESHOLD_DAYS` | 30 | Days before deleting a never-used key |
-| `SENDER_EMAIL` | — | Verified SES email for sending notifications |
-| `DRY_RUN` | false | Set to `true` to log actions without executing them |
-| `ENV` | dev | Environment name (used in resource naming) |
+| Variable | Default | Meaning |
+| - | - | - |
+| `ROTATION_DAYS` | `90` | Age at which a new key is created |
+| `DEACTIVATION_DAYS` | `100` | Age at which the old key is turned off |
+| `DELETION_DAYS` | `110` | Age at which the old key is deleted |
+| `UNUSED_KEY_THRESHOLD_DAYS` | `30` | Age at which a never-used key is deleted |
+| `SENDER_EMAIL` | — | Verified SES address that sends the emails |
+| `DRY_RUN` | `false` | `true` = log only, change nothing |
 
 ---
 
-## Testing
-
-Run all 60 tests:
+## Test
 
 ```bash
-npm test
+npm test    # 60 tests: decision logic, handler, CDK stack, date helpers
 ```
 
-Run a specific test file:
+## Remove
 
 ```bash
-npx jest test/lambda/handler.test.ts
-npx jest test/lambda/determineKeyAction.test.ts
-npx jest test/stack/
-npx jest test/utils/
-```
-
-The tests cover:
-- Key action decision logic (rotate, deactivate, delete, unused)
-- Lambda handler with mocked AWS services
-- CDK stack resources and permissions
-- Date utility functions
-
----
-
-## Monitoring
-
-### CloudWatch Logs Insights
-
-Summary of all rotations:
-
-```
-fields @timestamp, summary.keysRotated, summary.keysDeactivated, summary.keysDeleted
-| filter @message like /rotation completed/
-| sort @timestamp desc
-```
-
-Find errors:
-
-```
-fields @timestamp, userName, message
-| filter level = "ERROR"
-| sort @timestamp desc
-```
-
-Track a specific user:
-
-```
-fields @timestamp, action, message
-| filter userName = "your-username"
-| sort @timestamp desc
-```
-
----
-
-## Troubleshooting
-
-**Lambda fails with IAM permission error**
-- Check the Lambda execution role has the correct permissions
-- Review the IAM policies in `lib/iam-access-key-rotation-stack.ts`
-
-**Emails not sending**
-- Make sure the sender email is verified in SES
-- If in SES sandbox mode, recipient emails must also be verified
-- Check CloudWatch Logs for SES errors
-
-**Keys not appearing in Secrets Manager**
-- Confirm the Lambda has `secretsmanager:CreateSecret` and `secretsmanager:TagResource` permissions
-- Secrets are stored as `iam-access-key/{username}`
-
-**Lambda keeps creating new keys every run**
-- This was a known issue that has been fixed. The Lambda now skips rotation if the user already has 2 keys.
-
----
-
-## Commands
-
-```bash
-# Build
-npm run build
-
-# Run tests
-npm test
-
-# Preview changes
-npx cdk diff --profile your-profile
-
-# Deploy
-npx cdk deploy --profile your-profile
-
-# View Lambda logs
-aws logs tail /aws/lambda/IamAccessKeyRotationStack-AccessKeyRotationFunction --follow --profile your-profile
-
-# Invoke Lambda manually
-aws lambda invoke \
-  --function-name IamAccessKeyRotationStack-AccessKeyRotationFunction \
-  --profile your-profile \
-  response.json
-
-# Tear down
 npx cdk destroy --profile your-profile
 ```
+
+---
+
+MIT licensed. See [LICENSE](LICENSE).

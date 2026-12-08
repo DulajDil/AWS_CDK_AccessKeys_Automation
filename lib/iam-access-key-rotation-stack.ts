@@ -39,7 +39,7 @@ export class IamAccessKeyRotationStack extends cdk.Stack {
       environment: {
         ENV: process.env.ENV || 'dev',
         ROTATION_DAYS: '90',
-        DEACTIVATE_DAYS: '100',
+        DEACTIVATION_DAYS: '100',
         DELETION_DAYS: '110',
         UNUSED_KEY_THRESHOLD_DAYS: '30',
         SENDER_EMAIL: 'example@domain.com',
